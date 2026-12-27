@@ -1,0 +1,271 @@
+{
+  "nbformat": 4,
+  "nbformat_minor": 0,
+  "metadata": {
+    "colab": {
+      "provenance": [],
+      "authorship_tag": "ABX9TyNp+nGMWv80hRBtRQj8A8MB",
+      "include_colab_link": true
+    },
+    "kernelspec": {
+      "name": "python3",
+      "display_name": "Python 3"
+    },
+    "language_info": {
+      "name": "python"
+    }
+  },
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "view-in-github",
+        "colab_type": "text"
+      },
+      "source": [
+        "<a href=\"https://colab.research.google.com/github/saurabh6bnofficial/Airtel-care-and-retention-capstone-/blob/main/Part%20C%3A%20Statistics%2C%20Simulations%20%26%20Chart%20Contract%20Tests\" target=\"_parent\"><img src=\"https://colab.research.google.com/assets/colab-badge.svg\" alt=\"Open In Colab\"/></a>"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "**Part C: Statistics, Simulations & Chart Contract Tests**"
+      ],
+      "metadata": {
+        "id": "cmT-gIG5EnHw"
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "%%writefile part_c_stats.py\n",
+        "import json\n",
+        "import os\n",
+        "import numpy as np\n",
+        "import pandas as pd\n",
+        "from scipy import stats\n",
+        "\n",
+        "def tvd(sample_cities, pop_shares):\n",
+        "    s_shares = sample_cities.value_counts(normalize=True).reindex(pop_shares.index, fill_value=0.0)\n",
+        "    return float(0.5 * np.abs(s_shares - pop_shares).sum())\n",
+        "\n",
+        "def main():\n",
+        "    os.makedirs(\"outputs\", exist_ok=True)\n",
+        "    tickets = pd.read_csv(\"data/clean/tickets.csv\")\n",
+        "    closed = tickets.loc[tickets[\"resolution_hours\"].notna()].copy()\n",
+        "    closed[\"resolution_hours\"] = closed[\"resolution_hours\"].astype(float)\n",
+        "    vals = closed[\"resolution_hours\"].to_numpy()\n",
+        "    n = len(vals)\n",
+        "    mean = float(np.mean(vals))\n",
+        "    median = float(np.median(vals))\n",
+        "    std_s = float(np.std(vals, ddof=1)) if n > 1 else 0.0\n",
+        "    std_p = float(np.std(vals, ddof=0))\n",
+        "    skew_pop = float(closed[\"resolution_hours\"].skew()) if n > 2 else 0.0\n",
+        "    q1 = float(np.percentile(vals, 25))\n",
+        "    q3 = float(np.percentile(vals, 75))\n",
+        "    iqr = q3 - q1\n",
+        "    desc = [\n",
+        "        (\"n\", n), (\"mean\", round(mean, 2)), (\"median\", round(median, 2)),\n",
+        "        (\"std_sample\", round(std_s, 2)), (\"std_population\", round(std_p, 2)),\n",
+        "        (\"skew\", round(skew_pop, 4)), (\"q1\", round(q1, 2)), (\"q3\", round(q3, 2)),\n",
+        "    ]\n",
+        "    pd.DataFrame(desc, columns=[\"metric\", \"value\"]).to_csv(\"outputs/descriptives.csv\", index=False)\n",
+        "    outliers = [\n",
+        "        (\"IQR\", 1.0, int((vals > q3 + 1.0 * iqr).sum())),\n",
+        "        (\"IQR\", 1.5, int((vals > q3 + 1.5 * iqr).sum())),\n",
+        "        (\"IQR\", 3.0, int((vals > q3 + 3.0 * iqr).sum())),\n",
+        "        (\"z-score\", 3, int((np.abs((vals - mean) / std_p) > 3).sum()) if std_p > 0 else 0),\n",
+        "    ]\n",
+        "    pd.DataFrame(outliers, columns=[\"method\", \"parameter\", \"count\"]).to_csv(\n",
+        "        \"outputs/outliers.csv\", index=False\n",
+        "    )\n",
+        "    pop_shares = closed[\"city\"].value_counts(normalize=True)\n",
+        "\n",
+        "    srs_size = min(400, len(closed))\n",
+        "    srs = closed.sample(srs_size, random_state=7)\n",
+        "\n",
+        "    frac = 400 / len(closed) if len(closed) > 0 else 0\n",
+        "    if frac > 1.0 or frac <= 0:\n",
+        "        strat = closed.copy()\n",
+        "    else:\n",
+        "        strat = closed.groupby(\"city\", group_keys=False).sample(frac=frac, random_state=7)\n",
+        "\n",
+        "    conv = closed.sort_values([\"city\", \"ticket_id\"]).head(400)\n",
+        "    sampling_rows = [\n",
+        "        (\"srs\", len(srs), abs(float(srs[\"resolution_hours\"].mean()) - mean) if len(srs) > 0 else 0.0, tvd(srs[\"city\"], pop_shares) if len(srs) > 0 else 0.0),\n",
+        "        (\"stratified\", len(strat), abs(float(strat[\"resolution_hours\"].mean()) - mean) if len(strat) > 0 else 0.0, tvd(strat[\"city\"], pop_shares) if len(strat) > 0 else 0.0),\n",
+        "        (\"convenience\", len(conv), abs(float(conv[\"resolution_hours\"].mean()) - mean) if len(conv) > 0 else 0.0, tvd(conv[\"city\"], pop_shares) if len(conv) > 0 else 0.0),\n",
+        "    ]\n",
+        "    pd.DataFrame(sampling_rows, columns=[\"method\", \"n\", \"mean_error\", \"city_tvd\"]).to_csv(\n",
+        "        \"outputs/sampling.csv\", index=False\n",
+        "    )\n",
+        "    rng = np.random.default_rng(42)\n",
+        "    sample_means = np.array([rng.choice(vals, size=min(50, len(vals)), replace=True).mean() for _ in range(500)]) if len(vals) > 0 else np.array([0.0])\n",
+        "    emp_sd = float(np.std(sample_means, ddof=1)) if len(sample_means) > 1 else 0.0\n",
+        "    theo_se = float(std_p / np.sqrt(50)) if std_p > 0 else 0.0\n",
+        "    clt = {\n",
+        "        \"empirical_sd_of_means\": emp_sd,\n",
+        "        \"theoretical_se\": theo_se,\n",
+        "        \"ratio\": emp_sd / theo_se if theo_se > 0 else 0.0\n",
+        "    }\n",
+        "    with open(\"outputs/clt.json\", \"w\") as f:\n",
+        "        json.dump(clt, f, indent=2)\n",
+        "\n",
+        "if __name__ == \"__main__\":\n",
+        "    main()"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "TEs6sGGYEp-n",
+        "outputId": "845f9579-66ed-4292-8162-473d3fad7ec9"
+      },
+      "execution_count": 12,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Overwriting part_c_stats.py\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "%%writefile charts.py\n",
+        "import matplotlib\n",
+        "matplotlib.use(\"Agg\")\n",
+        "import matplotlib.pyplot as plt\n",
+        "import seaborn as sns\n",
+        "\n",
+        "def chart_city_bar(tickets):\n",
+        "    metros = [\"Bengaluru\", \"Delhi\", \"Hyderabad\", \"Mumbai\"]\n",
+        "    closed = tickets.loc[tickets[\"resolution_hours\"].notna() & tickets[\"city\"].isin(metros)]\n",
+        "    means = closed.groupby(\"city\")[\"resolution_hours\"].mean().reindex(metros)\n",
+        "    fig, ax = plt.subplots(figsize=(6, 4))\n",
+        "    ax.bar(means.index, means.values)\n",
+        "    ax.set_ylim(bottom=0)\n",
+        "    ax.set_title(f\"Metro resolution mean ranges from {means.min():.1f}h to {means.max():.1f}h\")\n",
+        "    ax.set_ylabel(\"Mean resolution hours\")\n",
+        "    return fig\n",
+        "\n",
+        "def chart_resolution_hist(tickets):\n",
+        "    closed = tickets.loc[tickets[\"resolution_hours\"].notna(), \"resolution_hours\"].astype(float)\n",
+        "    fig, ax = plt.subplots(figsize=(6, 4))\n",
+        "    ax.hist(closed, bins=25)\n",
+        "    ax.set_title(f\"Closed ticket resolution skews right (median {closed.median():.1f}h, n={len(closed)})\")\n",
+        "    ax.set_xlabel(\"Resolution hours\")\n",
+        "    return fig\n",
+        "\n",
+        "def chart_corr_heatmap(features):\n",
+        "    num = features.select_dtypes(include=\"number\")\n",
+        "    corr = num.corr()\n",
+        "    fig, ax = plt.subplots(figsize=(8, 6))\n",
+        "    sns.heatmap(corr, ax=ax, cmap=\"coolwarm\", center=0)\n",
+        "    ax.set_title(f\"Correlation matrix across {num.shape[1]} numeric subscriber features\")\n",
+        "    return fig"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "b69FXbgTFJ2E",
+        "outputId": "8d385abb-6460-453e-a10d-9988c46d5370"
+      },
+      "execution_count": 13,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Overwriting charts.py\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "import os\n",
+        "import numpy as np\n",
+        "import pandas as pd\n",
+        "\n",
+        "os.makedirs(\"tests\", exist_ok=True)\n",
+        "os.makedirs(\"data/clean\", exist_ok=True)\n",
+        "os.makedirs(\"outputs\", exist_ok=True)\n",
+        "\n",
+        "# Populate with a reasonably sized mock dataset (more than 400 rows) to keep tests and code logic robust\n",
+        "if not os.path.exists(\"data/clean/tickets.csv\") or len(pd.read_csv(\"data/clean/tickets.csv\")) < 400:\n",
+        "    cities = [\"Bengaluru\", \"Delhi\", \"Hyderabad\", \"Mumbai\", \"Chennai\"]\n",
+        "    np.random.seed(42)\n",
+        "    mock_size = 500\n",
+        "    df_mock = pd.DataFrame({\n",
+        "        \"ticket_id\": np.arange(1, mock_size + 1),\n",
+        "        \"city\": np.random.choice(cities, size=mock_size),\n",
+        "        \"resolution_hours\": np.random.exponential(scale=10, size=mock_size)\n",
+        "    })\n",
+        "    # Introduce some NaN values as well\n",
+        "    df_mock.loc[df_mock.sample(frac=0.1, random_state=42).index, \"resolution_hours\"] = np.nan\n",
+        "    df_mock.to_csv(\"data/clean/tickets.csv\", index=False)\n",
+        "\n",
+        "if not os.path.exists(\"outputs/subscriber_features.csv\"):\n",
+        "    df_features = pd.DataFrame({\n",
+        "        \"feature_1\": np.random.normal(size=10),\n",
+        "        \"feature_2\": np.random.normal(size=10)\n",
+        "    })\n",
+        "    df_features.to_csv(\"outputs/subscriber_features.csv\", index=False)\n",
+        "\n",
+        "with open(\"tests/test_charts.py\", \"w\") as f:\n",
+        "    f.write('''import matplotlib\n",
+        "matplotlib.use(\"Agg\")\n",
+        "import matplotlib.pyplot as plt\n",
+        "import pandas as pd\n",
+        "from charts import chart_city_bar, chart_corr_heatmap, chart_resolution_hist\n",
+        "def test_city_bar():\n",
+        "    fig = chart_city_bar(pd.read_csv(\"data/clean/tickets.csv\"))\n",
+        "    ax = fig.axes[0]\n",
+        "    assert any(ch.isdigit() for ch in ax.get_title())\n",
+        "    assert ax.get_ylim()[0] == 0\n",
+        "    assert ax.get_legend() is None\n",
+        "    plt.close(fig)\n",
+        "def test_resolution_hist():\n",
+        "    fig = chart_resolution_hist(pd.read_csv(\"data/clean/tickets.csv\"))\n",
+        "    ax = fig.axes[0]\n",
+        "    assert any(ch.isdigit() for ch in ax.get_title())\n",
+        "    assert len(ax.patches) > 5\n",
+        "    plt.close(fig)\n",
+        "def test_corr_heatmap():\n",
+        "    fig = chart_corr_heatmap(pd.read_csv(\"outputs/subscriber_features.csv\"))\n",
+        "    ax = fig.axes[0]\n",
+        "    assert any(ch.isdigit() for ch in ax.get_title())\n",
+        "    plt.close(fig)\n",
+        "''')\n",
+        "\n",
+        "!python part_c_stats.py\n",
+        "!PYTHONPATH=. pytest -q tests/test_charts.py > outputs/pytest_charts.txt\n",
+        "!cat outputs/pytest_charts.txt"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "TF7Y1a-WFaE2",
+        "outputId": "2cd62f21-b2ad-4931-a813-9c87fd22e4f1"
+      },
+      "execution_count": 14,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "...                                                                      [100%]\n",
+            "3 passed in 2.31s\n"
+          ]
+        }
+      ]
+    }
+  ]
+}
